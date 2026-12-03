@@ -1,0 +1,1319 @@
+﻿<Graph ClassName="DJPOBarcodeReceivingEntry" Source="#CDATA" IsNew="True" FileType="NewGraph">
+    <CDATA name="Source"><![CDATA[using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Globalization;
+using PX.Data;
+using PX.Objects.PO;
+using PX.Objects.IN;
+
+namespace DJScannerReceiving
+{
+    public class DJPOBarcodeReceivingEntry
+        : PXGraph<DJPOBarcodeReceivingEntry>
+    {
+        public PXSave<MasterTable> Save;
+        public PXCancel<MasterTable> Cancel;
+
+        public PXFilter<MasterTable> MasterView;
+        public PXSelect<DetailsTable> DetailsView;
+
+        public PXAction<MasterTable> ResetScan;
+        public PXAction<MasterTable> SkipScan;
+        public PXAction<MasterTable> CreatePOReceipt;
+
+        private const string ScanPOState = "A";
+        private const string ScanItemState = "B";
+        private const string ScanLocationState = "C";
+        private const string EnterQtyState = "D";
+        private const string ScanLotState = "E";
+        private const string ScanExpiryState = "F";
+        private const string SkipBarcode = "SKIP";
+
+        private static bool RequiresLot(string lotClass)
+        {
+            return string.Equals(lotClass?.Trim(), "LREX", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // =====================================================
+        // MASTER DAC
+        // =====================================================
+
+        [Serializable]
+        [PXCacheName("PO Barcode Receiving")]
+        public class MasterTable : PXBqlTable, IBqlTable
+        {
+            public abstract class barcode :
+                PX.Data.BQL.BqlString.Field<barcode> { }
+
+            [PXString(255, IsUnicode = true)]
+            [PXUIField(
+                DisplayName = "Scan",
+                Enabled = true,
+                Visibility = PXUIVisibility.Visible)]
+            public virtual string Barcode { get; set; }
+
+            public abstract class pONbr :
+                PX.Data.BQL.BqlString.Field<pONbr> { }
+
+            [PXString(15, IsUnicode = true)]
+            [PXUIField(
+                DisplayName = "PO Number",
+                Enabled = false,
+                Visibility = PXUIVisibility.Visible)]
+            public virtual string PONbr { get; set; }
+
+            public abstract class orderType :
+                PX.Data.BQL.BqlString.Field<orderType> { }
+
+            [PXString(2, IsFixed = true)]
+            [PXUIField(
+                DisplayName = "PO Type",
+                Enabled = false,
+                Visibility = PXUIVisibility.Visible)]
+            public virtual string OrderType { get; set; }
+
+            public abstract class inventoryID :
+                PX.Data.BQL.BqlInt.Field<inventoryID> { }
+
+            [PXInt]
+            [PXUIField(
+                DisplayName = "Inventory ID",
+                Enabled = false,
+                Visibility = PXUIVisibility.Visible)]
+            [PXSelector(
+                typeof(Search<InventoryItem.inventoryID>),
+                SubstituteKey = typeof(InventoryItem.inventoryCD),
+                DescriptionField = typeof(InventoryItem.descr))]
+            public virtual int? InventoryID { get; set; }
+
+            public abstract class siteID :
+                PX.Data.BQL.BqlInt.Field<siteID> { }
+
+            [PXInt]
+            [PXUIField(
+                DisplayName = "Warehouse",
+                Enabled = false,
+                Visibility = PXUIVisibility.Visible)]
+            [PXSelector(
+                typeof(Search<INSite.siteID>),
+                SubstituteKey = typeof(INSite.siteCD))]
+            public virtual int? SiteID { get; set; }
+
+            public abstract class locationID :
+                PX.Data.BQL.BqlInt.Field<locationID> { }
+
+            [PXInt]
+            [PXUIField(
+                DisplayName = "Location",
+                Enabled = false,
+                Visibility = PXUIVisibility.Visible)]
+            [PXSelector(
+                typeof(Search<INLocation.locationID>),
+                SubstituteKey = typeof(INLocation.locationCD))]
+            public virtual int? LocationID { get; set; }
+
+            public abstract class lotSerClassID : PX.Data.BQL.BqlString.Field<lotSerClassID> { }
+            [PXString(10, IsUnicode = true)]
+            [PXUIField(DisplayName = "Lot/Serial Class", Enabled = false)]
+            public virtual string LotSerClassID { get; set; }
+
+            public abstract class lotSerialNbr : PX.Data.BQL.BqlString.Field<lotSerialNbr> { }
+            [PXString(100, IsUnicode = true)]
+            [PXUIField(DisplayName = "Lot/Serial Number", Enabled = false)]
+            public virtual string LotSerialNbr { get; set; }
+
+            public abstract class expireDate : PX.Data.BQL.BqlDateTime.Field<expireDate> { }
+            [PXDate]
+            [PXUIField(DisplayName = "Expiration Date", Enabled = false)]
+            public virtual DateTime? ExpireDate { get; set; }
+
+            public abstract class receivedQty :
+                PX.Data.BQL.BqlDecimal.Field<receivedQty> { }
+
+            [PXDecimal(6)]
+            [PXUIField(
+                DisplayName = "Received Quantity",
+                Enabled = false,
+                Visibility = PXUIVisibility.Visible)]
+            public virtual decimal? ReceivedQty { get; set; }
+
+            public abstract class state :
+                PX.Data.BQL.BqlString.Field<state> { }
+
+            [PXString(1)]
+            [PXUIField(
+                DisplayName = "Scan State",
+                Enabled = false,
+                Visibility = PXUIVisibility.Visible)]
+            public virtual string State { get; set; }
+
+            public abstract class message :
+                PX.Data.BQL.BqlString.Field<message> { }
+
+            [PXString(500, IsUnicode = true)]
+            [PXDefault(
+                "Scan the Purchase Order",
+                PersistingCheck = PXPersistingCheck.Nothing)]
+            [PXUIField(
+                DisplayName = "Message",
+                Enabled = false)]
+            public virtual string Message { get; set; }
+        }
+
+        // =====================================================
+        // DETAILS DAC
+        // COMPOSITE KEYS RETAINED
+        // =====================================================
+
+        [Serializable]
+        [PXCacheName("Scanned PO Lines")]
+        public class DetailsTable : PXBqlTable, IBqlTable
+        {
+            public abstract class scanLineID : PX.Data.BQL.BqlInt.Field<scanLineID> { }
+            [PXInt(IsKey = true)]
+            [PXUIField(Visible = false, Enabled = false)]
+            public virtual int? ScanLineID { get; set; }
+
+            public abstract class orderType :
+                PX.Data.BQL.BqlString.Field<orderType> { }
+
+            [PXString(2, IsFixed = true, IsKey = true)]
+            [PXUIField(
+                Visible = false,
+                Enabled = false)]
+            public virtual string OrderType { get; set; }
+
+            public abstract class orderNbr :
+                PX.Data.BQL.BqlString.Field<orderNbr> { }
+
+            [PXString(15, IsUnicode = true, IsKey = true)]
+            [PXUIField(
+                DisplayName = "PO Number",
+                Enabled = false)]
+            public virtual string OrderNbr { get; set; }
+
+            public abstract class lineNbr :
+                PX.Data.BQL.BqlInt.Field<lineNbr> { }
+
+            [PXInt(IsKey = true)]
+            [PXUIField(
+                DisplayName = "PO Line",
+                Enabled = false)]
+            public virtual int? LineNbr { get; set; }
+
+            public abstract class inventoryID :
+                PX.Data.BQL.BqlInt.Field<inventoryID> { }
+
+            [PXInt]
+            [PXUIField(
+                DisplayName = "Inventory ID",
+                Enabled = false)]
+            [PXSelector(
+                typeof(Search<InventoryItem.inventoryID>),
+                SubstituteKey = typeof(InventoryItem.inventoryCD),
+                DescriptionField = typeof(InventoryItem.descr))]
+            public virtual int? InventoryID { get; set; }
+
+            public abstract class description :
+                PX.Data.BQL.BqlString.Field<description> { }
+
+            [PXString(255, IsUnicode = true)]
+            [PXUIField(
+                DisplayName = "Description",
+                Enabled = false)]
+            public virtual string Description { get; set; }
+
+            public abstract class siteID :
+                PX.Data.BQL.BqlInt.Field<siteID> { }
+
+            [PXInt]
+            [PXUIField(
+                DisplayName = "Warehouse",
+                Enabled = false)]
+            [PXSelector(
+                typeof(Search<INSite.siteID>),
+                SubstituteKey = typeof(INSite.siteCD))]
+            public virtual int? SiteID { get; set; }
+
+            public abstract class locationID :
+                PX.Data.BQL.BqlInt.Field<locationID> { }
+
+            [PXInt]
+            [PXUIField(
+                DisplayName = "Location",
+                Enabled = false)]
+            [PXSelector(
+                typeof(Search<INLocation.locationID>),
+                SubstituteKey = typeof(INLocation.locationCD))]
+            public virtual int? LocationID { get; set; }
+
+            public abstract class orderedQty :
+                PX.Data.BQL.BqlDecimal.Field<orderedQty> { }
+
+            [PXDecimal(6)]
+            [PXUIField(
+                DisplayName = "Ordered Qty",
+                Enabled = false)]
+            public virtual decimal? OrderedQty { get; set; }
+
+            public abstract class lotSerClassID : PX.Data.BQL.BqlString.Field<lotSerClassID> { }
+            [PXString(10, IsUnicode = true)]
+            [PXUIField(DisplayName = "Lot/Serial Class", Enabled = false)]
+            public virtual string LotSerClassID { get; set; }
+
+            public abstract class lotSerialNbr : PX.Data.BQL.BqlString.Field<lotSerialNbr> { }
+            [PXString(100, IsUnicode = true)]
+            [PXUIField(DisplayName = "Lot/Serial Number", Enabled = false)]
+            public virtual string LotSerialNbr { get; set; }
+
+            public abstract class expireDate : PX.Data.BQL.BqlDateTime.Field<expireDate> { }
+            [PXDate]
+            [PXUIField(DisplayName = "Expiration Date", Enabled = false)]
+            public virtual DateTime? ExpireDate { get; set; }
+
+            public abstract class receivedQty :
+                PX.Data.BQL.BqlDecimal.Field<receivedQty> { }
+
+            [PXDecimal(6)]
+            [PXUIField(
+                DisplayName = "Received Qty",
+                Enabled = false)]
+            public virtual decimal? ReceivedQty { get; set; }
+        }
+
+        // =====================================================
+        // INITIALIZATION
+        // ONLY THE SCAN FIELD IS EDITABLE
+        // =====================================================
+
+        protected virtual void _(Events.RowSelected<MasterTable> e)
+        {
+            MasterTable row = e.Row;
+
+            if (row == null)
+                return;
+
+            if (string.IsNullOrEmpty(row.State))
+                row.State = ScanPOState;
+
+            // Disable all header fields.
+            PXUIFieldAttribute.SetEnabled(
+                e.Cache, row, false);
+
+            // Enable only the Scan field.
+            PXUIFieldAttribute.SetEnabled<MasterTable.barcode>(
+                e.Cache, row, true);
+
+            // Keep all fields visible.
+            PXUIFieldAttribute.SetVisible<MasterTable.barcode>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.pONbr>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.orderType>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.inventoryID>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.siteID>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.locationID>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.receivedQty>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.state>(
+                e.Cache, row, true);
+
+            PXUIFieldAttribute.SetVisible<MasterTable.message>(
+                e.Cache, row, true);
+
+            // Prevent manual grid operations.
+            // Internal cache operations remain available.
+
+            DetailsView.Cache.AllowInsert = false;
+            DetailsView.Cache.AllowUpdate = false;
+            DetailsView.Cache.AllowDelete = false;
+
+            SkipScan.SetEnabled(CanSkip(row));
+            ResetScan.SetEnabled(true);
+            CreatePOReceipt.SetEnabled(true);
+        }
+
+        // =====================================================
+        // DETAILS ROW SELECTED
+        // =====================================================
+
+        protected virtual void _(Events.RowSelected<DetailsTable> e)
+        {
+            if (e.Row == null)
+                return;
+
+            PXUIFieldAttribute.SetEnabled(
+                e.Cache, e.Row, false);
+        }
+
+        // =====================================================
+        // DETAILS VIEW
+        // =====================================================
+
+        protected virtual IEnumerable detailsView()
+        {
+            return DetailsView.Cache.Cached
+                .Cast<DetailsTable>()
+                .Where(x =>
+                    DetailsView.Cache.GetStatus(x) !=
+                        PXEntryStatus.Deleted &&
+                    DetailsView.Cache.GetStatus(x) !=
+                        PXEntryStatus.InsertedDeleted)
+                .OrderBy(x => x.LineNbr)
+                .ToList();
+        }
+
+        private List<DetailsTable> GetScannedLines()
+        {
+            return DetailsView.Cache.Cached
+                .Cast<DetailsTable>()
+                .Where(x =>
+                    DetailsView.Cache.GetStatus(x) !=
+                        PXEntryStatus.Deleted &&
+                    DetailsView.Cache.GetStatus(x) !=
+                        PXEntryStatus.InsertedDeleted)
+                .ToList();
+        }
+
+        // =====================================================
+        // BARCODE FIELD UPDATED
+        // ALL FOUR SCANNING STATES
+        // =====================================================
+
+        protected virtual void _(
+            Events.FieldUpdated<MasterTable, MasterTable.barcode> e)
+        {
+            MasterTable row = e.Row;
+
+            if (row == null ||
+                string.IsNullOrWhiteSpace(row.Barcode))
+                return;
+
+            string barcode = row.Barcode.Trim();
+
+            if (string.IsNullOrEmpty(row.State))
+                row.State = ScanPOState;
+
+            switch (row.State)
+            {
+                case ScanPOState:
+
+                    ScanPurchaseOrder(row, barcode);
+                    break;
+
+                case ScanItemState:
+
+                    ScanInventory(row, barcode);
+                    break;
+
+                case ScanLocationState:
+
+                    ScanLocation(row, barcode);
+                    break;
+
+                case ScanLotState:
+                    ScanLot(row, barcode);
+                    break;
+
+                case ScanExpiryState:
+                    ScanExpiry(row, barcode);
+                    break;
+
+                case EnterQtyState:
+
+                    ScanQuantity(row, barcode);
+                    break;
+
+                default:
+
+                    throw new PXException(
+                        "Invalid scanning state. Please reset the scanner.");
+            }
+
+            // Clear the Scan field after every successful scan.
+
+            row.Barcode = null;
+
+            MasterView.Update(row);
+        }
+
+        // =====================================================
+        // SCAN PURCHASE ORDER
+        // =====================================================
+
+        private void ScanPurchaseOrder(
+            MasterTable row,
+            string barcode)
+        {
+            POOrder order = PXSelect<
+                POOrder,
+                Where<
+                    POOrder.orderNbr,
+                    Equal<Required<POOrder.orderNbr>>>>
+                .Select(this, barcode);
+
+            if (order == null)
+                throw new PXException(
+                    "Purchase order {0} was not found.",
+                    barcode);
+
+            ClearScannedLines();
+
+            row.PONbr = order.OrderNbr;
+            row.OrderType = order.OrderType;
+
+            row.InventoryID = null;
+            row.SiteID = null;
+            row.LocationID = null;
+            row.ReceivedQty = null;
+            row.LotSerClassID = null;
+            row.LotSerialNbr = null;
+            row.ExpireDate = null;
+
+            row.State = ScanItemState;
+
+            row.Message =
+                "PO " + order.OrderNbr +
+                " loaded. Scan inventory item.";
+        }
+
+        // =====================================================
+        // SCAN INVENTORY
+        // =====================================================
+
+        private void ScanInventory(
+            MasterTable row,
+            string barcode)
+        {
+            if (string.IsNullOrEmpty(row.PONbr))
+                throw new PXException(
+                    "Please scan a purchase order first.");
+
+            InventoryItem item = PXSelect<
+                InventoryItem,
+                Where<
+                    InventoryItem.inventoryCD,
+                    Equal<Required<InventoryItem.inventoryCD>>>>
+                .Select(this, barcode);
+
+            if (item == null)
+                throw new PXException(
+                    "Inventory item {0} was not found.",
+                    barcode);
+
+            POLine poLine = PXSelect<
+                POLine,
+                Where<
+                    POLine.orderType,
+                    Equal<Required<POLine.orderType>>,
+                    And<
+                        POLine.orderNbr,
+                        Equal<Required<POLine.orderNbr>>,
+                    And<
+                        POLine.inventoryID,
+                        Equal<Required<POLine.inventoryID>>>>>>
+                .Select(
+                    this,
+                    row.OrderType,
+                    row.PONbr,
+                    item.InventoryID);
+
+            if (poLine == null)
+                throw new PXException(
+                    "Item {0} is not on PO {1}.",
+                    barcode,
+                    row.PONbr);
+
+            row.InventoryID = item.InventoryID;
+            row.SiteID = poLine.SiteID;
+            row.LocationID = null;
+            row.ReceivedQty = null;
+            row.LotSerClassID = null;
+            row.LotSerialNbr = null;
+            row.ExpireDate = null;
+
+            row.LotSerClassID = item.LotSerClassID;
+            row.State = ScanLocationState;
+
+            row.Message =
+                "Item " + item.InventoryCD.Trim() +
+                " found. Scan location.";
+        }
+
+        // =====================================================
+        // SCAN LOCATION
+        // =====================================================
+
+        private void ScanLocation(
+            MasterTable row,
+            string barcode)
+        {
+            if (row.SiteID == null)
+                throw new PXException(
+                    "Warehouse is missing for this PO line.");
+
+            INLocation location = PXSelect<
+                INLocation,
+                Where<
+                    INLocation.locationCD,
+                    Equal<Required<INLocation.locationCD>>,
+                    And<
+                        INLocation.siteID,
+                        Equal<Required<INLocation.siteID>>>>>
+                .Select(
+                    this,
+                    barcode,
+                    row.SiteID);
+
+            if (location == null)
+                throw new PXException(
+                    "Location {0} was not found in the selected warehouse.",
+                    barcode);
+
+            row.LocationID = location.LocationID;
+
+            // Proceed to quantity scanning.
+
+            row.State = ScanLotState;
+            row.Message = RequiresLot(row.LotSerClassID)
+                ? "Scan lot/serial number (required)."
+                : "Scan lot/serial number or press Skip.";
+        }
+
+        // =====================================================
+        // SCAN RECEIVED QUANTITY
+        // NEW: QUANTITY IS SCANNED THROUGH BARCODE FIELD
+        // =====================================================
+
+        private static bool CanSkip(MasterTable row)
+        {
+            return row != null &&
+                string.Equals(row.LotSerClassID?.Trim(), "NOTTRACKED",
+                    StringComparison.OrdinalIgnoreCase) &&
+                (row.State == ScanLotState || row.State == ScanExpiryState);
+        }
+
+        [PXButton(CommitChanges = true)]
+        [PXUIField(DisplayName = "Skip")]
+        protected virtual IEnumerable skipScan(PXAdapter adapter)
+        {
+            MasterTable row = MasterView.Current;
+            if (!CanSkip(row))
+                throw new PXException("Skip is only available for optional lot or expiration scanning on NOTTRACKED items.");
+
+            if (row.State == ScanLotState)
+                ScanLot(row, SkipBarcode);
+            else
+                ScanExpiry(row, SkipBarcode);
+
+            row.Barcode = null;
+            MasterView.Update(row);
+            MasterView.View.RequestRefresh();
+            SkipScan.SetEnabled(CanSkip(row));
+            return adapter.Get();
+        }
+
+        private void ScanLot(MasterTable row, string barcode)
+        {
+            bool skip = string.Equals(barcode, SkipBarcode, StringComparison.OrdinalIgnoreCase);
+            if (skip && RequiresLot(row.LotSerClassID))
+                throw new PXException("Lot/serial number is required for LREX.");
+            if (!skip && barcode.Length > 100)
+                throw new PXException("Lot/serial number cannot exceed 100 characters.");
+            row.LotSerialNbr = skip ? null : barcode;
+            row.State = ScanExpiryState;
+            row.Message = RequiresLot(row.LotSerClassID)
+                ? "Scan expiration date (YYYYMMDD)."
+                : "Scan expiration date (YYYYMMDD) or press Skip.";
+        }
+
+        private void ScanExpiry(MasterTable row, string barcode)
+        {
+            if (string.Equals(barcode, SkipBarcode, StringComparison.OrdinalIgnoreCase))
+            {
+                if (RequiresLot(row.LotSerClassID))
+                    throw new PXException("Expiration date is required for LREX.");
+                row.ExpireDate = null;
+            }
+            else
+            {
+                DateTime expiry;
+                if (!DateTime.TryParseExact(barcode, new[] { "yyyyMMdd", "yyyy-MM-dd", "MM/dd/yyyy" },
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out expiry))
+                    throw new PXException("Invalid expiration date. Scan YYYYMMDD.");
+                row.ExpireDate = expiry.Date;
+            }
+            row.State = EnterQtyState;
+            row.Message = "Scan received quantity.";
+        }
+
+        private void ScanQuantity(
+            MasterTable row,
+            string barcode)
+        {
+            if (string.IsNullOrEmpty(row.PONbr))
+            {
+                throw new PXException(
+                    "Please scan a purchase order first.");
+            }
+
+            if (row.InventoryID == null)
+            {
+                throw new PXException(
+                    "Please scan an inventory item first.");
+            }
+
+            if (row.SiteID == null ||
+                row.LocationID == null)
+            {
+                throw new PXException(
+                    "Please scan a valid location first.");
+            }
+
+            decimal quantity;
+
+            // Accept numeric quantity barcodes.
+            // Examples: 100, 250, 12.5
+
+            if (!decimal.TryParse(
+                barcode,
+                NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture,
+                out quantity))
+            {
+                throw new PXException(
+                    "Invalid quantity barcode: {0}. " +
+                    "Please scan a numeric quantity.",
+                    barcode);
+            }
+
+            if (quantity <= 0m)
+            {
+                throw new PXException(
+                    "Received quantity must be greater than zero.");
+            }
+
+            // Match the DAC's six-decimal precision.
+
+            if (decimal.Round(quantity, 6) != quantity)
+            {
+                throw new PXException(
+                    "Received quantity cannot exceed six decimal places.");
+            }
+
+            row.ReceivedQty = quantity;
+
+            // Automatically add the quantity to the grid.
+
+            AddScannedQuantity(row);
+        }
+
+        // =====================================================
+        // ADD / ACCUMULATE SCANNED QUANTITY
+        // =====================================================
+
+        private void AddScannedQuantity(MasterTable row)
+        {
+            POLine poLine = PXSelect<
+                POLine,
+                Where<
+                    POLine.orderType,
+                    Equal<Required<POLine.orderType>>,
+                    And<
+                        POLine.orderNbr,
+                        Equal<Required<POLine.orderNbr>>,
+                    And<
+                        POLine.inventoryID,
+                        Equal<Required<POLine.inventoryID>>>>>>
+                .Select(
+                    this,
+                    row.OrderType,
+                    row.PONbr,
+                    row.InventoryID);
+
+            if (poLine == null)
+                throw new PXException(
+                    "The scanned inventory item is not on the purchase order.");
+
+            DetailsTable existing = GetScannedLines()
+                .FirstOrDefault(x =>
+                    x.OrderType == poLine.OrderType &&
+                    x.OrderNbr == poLine.OrderNbr &&
+                    x.LineNbr == poLine.LineNbr &&
+                    x.SiteID == row.SiteID &&
+                    x.LocationID == row.LocationID &&
+                    string.Equals(x.LotSerialNbr, row.LotSerialNbr, StringComparison.OrdinalIgnoreCase) &&
+                    x.ExpireDate == row.ExpireDate);
+
+            decimal scannedQty = row.ReceivedQty ?? 0m;
+
+            if (scannedQty <= 0m)
+            {
+                throw new PXException(
+                    "Received quantity must be greater than zero.");
+            }
+
+            InventoryItem item = InventoryItem.PK.Find(
+                this,
+                row.InventoryID);
+
+            string inventoryCD =
+                item != null
+                    ? item.InventoryCD.Trim()
+                    : row.InventoryID.ToString();
+
+            decimal totalReceivedQty;
+
+            if (existing != null)
+            {
+                // Same PO line must use the same location.
+
+                if (existing.SiteID != row.SiteID ||
+                    existing.LocationID != row.LocationID)
+                {
+                    throw new PXException(
+                        "PO line {0} was already scanned into another location.",
+                        poLine.LineNbr);
+                }
+
+                // Accumulate quantity for existing PO line.
+
+                DetailsTable updated =
+                    (DetailsTable)DetailsView.Cache.CreateCopy(
+                        existing);
+
+                updated.ReceivedQty =
+                    (existing.ReceivedQty ?? 0m) + scannedQty;
+
+                DetailsView.Cache.Update(updated);
+
+                totalReceivedQty =
+                    updated.ReceivedQty ?? 0m;
+            }
+            else
+            {
+                // Insert a new inventory line.
+
+                DetailsTable detail = new DetailsTable
+                {
+                    ScanLineID = GetScannedLines().Select(x => x.ScanLineID ?? 0).DefaultIfEmpty(0).Max() + 1,
+                    LotSerClassID = row.LotSerClassID,
+                    LotSerialNbr = row.LotSerialNbr,
+                    ExpireDate = row.ExpireDate,
+                    OrderType = poLine.OrderType,
+                    OrderNbr = poLine.OrderNbr,
+                    LineNbr = poLine.LineNbr,
+                    InventoryID = row.InventoryID,
+                    Description = item != null
+                        ? item.Descr
+                        : null,
+                    SiteID = row.SiteID,
+                    LocationID = row.LocationID,
+                    OrderedQty = poLine.OrderQty,
+                    ReceivedQty = scannedQty
+                };
+
+                DetailsTable inserted =
+                    (DetailsTable)DetailsView.Cache.Insert(
+                        detail);
+
+                if (inserted == null)
+                {
+                    throw new PXException(
+                        "Unable to add scanned PO line {0}.",
+                        poLine.LineNbr);
+                }
+
+                totalReceivedQty =
+                    inserted.ReceivedQty ?? 0m;
+            }
+
+            // Reset inventory-related fields only.
+            // Retain the selected purchase order.
+
+            row.InventoryID = null;
+            row.SiteID = null;
+            row.LocationID = null;
+            row.ReceivedQty = null;
+            row.LotSerClassID = null;
+            row.LotSerialNbr = null;
+            row.ExpireDate = null;
+
+            // Return to inventory scanning.
+
+            row.State = ScanItemState;
+
+            row.Message = string.Format(
+                CultureInfo.InvariantCulture,
+                "{0}: Quantity {1:0.######} added. " +
+                "Total received: {2:0.######}. Scan next item.",
+                inventoryCD,
+                scannedQty,
+                totalReceivedQty);
+
+            DetailsView.View.RequestRefresh();
+        }
+
+        // =====================================================
+        // CLEAR SCANNED LINES
+        // =====================================================
+
+        private void ClearScannedLines()
+        {
+            foreach (DetailsTable detail in GetScannedLines())
+            {
+                DetailsView.Cache.Delete(detail);
+            }
+
+            DetailsView.Cache.Clear();
+
+            DetailsView.View.RequestRefresh();
+        }
+
+        // =====================================================
+        // RESET SCAN
+        // =====================================================
+
+        [PXButton(CommitChanges = true)]
+        [PXUIField(DisplayName = "Reset Scan")]
+        protected virtual IEnumerable resetScan(PXAdapter adapter)
+        {
+            ClearScannedLines();
+
+            MasterTable row = MasterView.Current;
+
+            if (row != null)
+            {
+                row.Barcode = null;
+                row.PONbr = null;
+                row.OrderType = null;
+                row.InventoryID = null;
+                row.SiteID = null;
+                row.LocationID = null;
+                row.ReceivedQty = null;
+                row.LotSerClassID = null;
+                row.LotSerialNbr = null;
+                row.ExpireDate = null;
+
+                row.State = ScanPOState;
+
+                row.Message =
+                    "Ready to scan purchase order.";
+
+                MasterView.Update(row);
+            }
+
+            return adapter.Get();
+        }
+
+        // =====================================================
+        // CREATE PO RECEIPT BUTTON
+        // =====================================================
+
+        [PXButton(CommitChanges = true)]
+        [PXUIField(DisplayName = "Create PO Receipt")]
+        protected virtual IEnumerable createPOReceipt(
+            PXAdapter adapter)
+        {
+            MasterTable header = MasterView.Current;
+
+            if (header == null ||
+                string.IsNullOrWhiteSpace(header.PONbr))
+            {
+                throw new PXException(
+                    "Please scan a purchase order first.");
+            }
+
+            if (header.State == ScanLocationState)
+            {
+                throw new PXException(
+                    "Please finish scanning the current item's location.");
+            }
+
+            if (header.State == EnterQtyState || header.State == ScanLotState || header.State == ScanExpiryState)
+            {
+                throw new PXException(
+                    "Please finish scanning the current item's quantity.");
+            }
+
+            List<DetailsTable> lines = GetScannedLines();
+
+            if (lines.Count == 0)
+            {
+                throw new PXException(
+                    "There are no scanned lines to receive.");
+            }
+
+            POReceipt createdReceipt =
+                CreateReceiptFromScannedLines(
+                    header,
+                    lines);
+
+            ClearScannedLines();
+
+            header.Barcode = null;
+            header.PONbr = null;
+            header.OrderType = null;
+            header.InventoryID = null;
+            header.SiteID = null;
+            header.LocationID = null;
+            header.ReceivedQty = null;
+            header.LotSerClassID = null;
+            header.LotSerialNbr = null;
+            header.ExpireDate = null;
+
+            header.State = ScanPOState;
+
+            header.Message =
+                "PO Receipt " + createdReceipt.ReceiptNbr +
+                " was created successfully. Scan next purchase order.";
+
+            MasterView.Update(header);
+
+            return adapter.Get();
+        }
+
+        // =====================================================
+        // ACTUAL RECEIPT CREATION
+        // =====================================================
+
+        private POReceipt CreateReceiptFromScannedLines(
+            MasterTable header,
+            List<DetailsTable> scannedLines)
+        {
+            POOrder order = PXSelect<
+                POOrder,
+                Where<
+                    POOrder.orderType,
+                    Equal<Required<POOrder.orderType>>,
+                    And<
+                        POOrder.orderNbr,
+                        Equal<Required<POOrder.orderNbr>>>>>
+                .Select(
+                    this,
+                    header.OrderType,
+                    header.PONbr);
+
+            if (order == null)
+                throw new PXException(
+                    "Purchase order {0} was not found.",
+                    header.PONbr);
+
+            if (order.VendorID == null ||
+                order.VendorLocationID == null)
+            {
+                throw new PXException(
+                    "The PO does not have a valid vendor and vendor location.");
+            }
+
+            if (order.OrderType != POOrderType.RegularOrder)
+            {
+                throw new PXException(
+                    "This version supports regular purchase orders only.");
+            }
+
+            foreach (DetailsTable detail in scannedLines)
+            {
+                ValidateScannedLine(detail, order);
+            }
+
+            POReceiptEntry receiptGraph =
+                PXGraph.CreateInstance<POReceiptEntry>();
+
+            POReceipt receipt = new POReceipt
+            {
+                ReceiptType = POReceiptType.POReceipt
+            };
+
+            receipt = receiptGraph.Document.Insert(receipt);
+
+            if (receipt == null)
+                throw new PXException(
+                    "Unable to initialize the PO Receipt.");
+
+            // Set vendor.
+
+            receiptGraph.Document.Cache
+                .SetValueExt<POReceipt.vendorID>(
+                    receipt,
+                    order.VendorID);
+
+            receipt = receiptGraph.Document.Update(receipt);
+
+            // Set vendor location.
+
+            receiptGraph.Document.Cache
+                .SetValueExt<POReceipt.vendorLocationID>(
+                    receipt,
+                    order.VendorLocationID);
+
+            receipt = receiptGraph.Document.Update(receipt);
+
+            // Set Vendor Reference.
+            // Currently uses the PO number.
+            // Replace with actual vendor reference when required.
+
+            receiptGraph.Document.Cache
+                .SetValueExt<POReceipt.invoiceNbr>(
+                    receipt,
+                    order.OrderNbr);
+
+            receipt = receiptGraph.Document.Update(receipt);
+
+            // Associate purchase order with receipt.
+
+            receiptGraph.AddPOOrderReceipt(
+                order.OrderType,
+                order.OrderNbr);
+
+            // Process all scanned inventory lines.
+            var usedReceiptLines = new HashSet<int?>();
+
+            foreach (DetailsTable detail in scannedLines)
+            {
+                POLine poLine = PXSelect<
+                    POLine,
+                    Where<
+                        POLine.orderType,
+                        Equal<Required<POLine.orderType>>,
+                        And<
+                            POLine.orderNbr,
+                            Equal<Required<POLine.orderNbr>>,
+                            And<
+                                POLine.lineNbr,
+                                Equal<Required<POLine.lineNbr>>>>>>
+                    .Select(
+                        this,
+                        detail.OrderType,
+                        detail.OrderNbr,
+                        detail.LineNbr);
+
+                POReceiptLine receiptLine =
+                    receiptGraph.AddPOLine(poLine);
+
+                if (receiptLine == null)
+                {
+                    throw new PXException(
+                        "Unable to add PO line {0}.",
+                        detail.LineNbr);
+                }
+
+                if (receiptLine.LineNbr == null || !usedReceiptLines.Add(receiptLine.LineNbr))
+                    throw new PXException("Acumatica reused a receipt line for PO line {0}. Multiple allocations require split handling in this build.", detail.LineNbr);
+
+                PXCache lineCache =
+                    receiptGraph.transactions.Cache;
+
+                // Set warehouse first.
+
+                lineCache.SetValueExt<POReceiptLine.siteID>(
+                    receiptLine,
+                    detail.SiteID);
+
+                receiptLine =
+                    receiptGraph.transactions.Update(receiptLine);
+
+                // Set location.
+
+                lineCache.SetValueExt<POReceiptLine.locationID>(
+                    receiptLine,
+                    detail.LocationID);
+
+                receiptLine =
+                    receiptGraph.transactions.Update(receiptLine);
+
+                // Set scanned quantity.
+
+                lineCache.SetValueExt<POReceiptLine.receiptQty>(
+                    receiptLine,
+                    detail.ReceivedQty);
+
+                receiptLine =
+                    receiptGraph.transactions.Update(receiptLine);
+
+                // Let native lot/serial attributes create/update allocations.
+                if (!string.IsNullOrEmpty(detail.LotSerialNbr))
+                {
+                    lineCache.SetValueExt<POReceiptLine.lotSerialNbr>(receiptLine, detail.LotSerialNbr);
+                    receiptLine = receiptGraph.transactions.Update(receiptLine);
+                }
+                if (detail.ExpireDate != null)
+                {
+                    lineCache.SetValueExt<POReceiptLine.expireDate>(receiptLine, detail.ExpireDate);
+                    receiptLine = receiptGraph.transactions.Update(receiptLine);
+                }
+                if (receiptLine == null ||
+                    (!string.IsNullOrEmpty(detail.LotSerialNbr) &&
+                     !string.Equals(receiptLine.LotSerialNbr, detail.LotSerialNbr, StringComparison.OrdinalIgnoreCase)) ||
+                    (detail.ExpireDate != null && receiptLine.ExpireDate != detail.ExpireDate))
+                    throw new PXException("Acumatica did not retain the scanned lot/expiration on PO line {0}. Check the lot/serial class configuration.", detail.LineNbr);
+
+                if (receiptLine == null ||
+                    receiptLine.ReceiptQty != detail.ReceivedQty)
+                {
+                    throw new PXException(
+                        "Received quantity mismatch on PO line {0}.",
+                        detail.LineNbr);
+                }
+
+                if (receiptLine.SiteID != detail.SiteID ||
+                    receiptLine.LocationID != detail.LocationID)
+                {
+                    throw new PXException(
+                        "Warehouse/location mismatch on PO line {0}.",
+                        detail.LineNbr);
+                }
+            }
+
+            // Verify native allocations for LREX before saving.
+            foreach (POReceiptLine line in receiptGraph.transactions.Select().RowCast<POReceiptLine>())
+            {
+                if (!usedReceiptLines.Contains(line.LineNbr))
+                    throw new PXException("Unexpected unscanned receipt line {0}.", line.LineNbr);
+                InventoryItem item = InventoryItem.PK.Find(receiptGraph, line.InventoryID);
+                if (item == null || !RequiresLot(item.LotSerClassID))
+                    continue;
+                var allocations = PXSelect<POReceiptLineSplit,
+                    Where<POReceiptLineSplit.receiptNbr, Equal<Required<POReceiptLineSplit.receiptNbr>>,
+                    And<POReceiptLineSplit.lineNbr, Equal<Required<POReceiptLineSplit.lineNbr>>>>>
+                    .Select(receiptGraph, line.ReceiptNbr, line.LineNbr)
+                    .RowCast<POReceiptLineSplit>().ToList();
+                if (allocations.Count == 0 || allocations.Any(x =>
+                    !string.Equals(x.LotSerialNbr, line.LotSerialNbr, StringComparison.OrdinalIgnoreCase) ||
+                    x.ExpireDate != line.ExpireDate) ||
+                    allocations.Sum(x => x.BaseQty ?? 0m) != (line.BaseReceiptQty ?? 0m))
+                    throw new PXException("Lot/expiration allocation mismatch on receipt line {0}.", line.LineNbr);
+            }
+
+            // Save without releasing.
+
+            receiptGraph.Actions.PressSave();
+
+            POReceipt savedReceipt =
+                receiptGraph.Document.Current;
+
+            if (savedReceipt == null ||
+                string.IsNullOrWhiteSpace(savedReceipt.ReceiptNbr))
+            {
+                throw new PXException(
+                    "PO Receipt was not saved successfully.");
+            }
+
+            if (savedReceipt.Released == true)
+            {
+                throw new PXException(
+                    "Unexpected result: receipt was released.");
+            }
+
+            return savedReceipt;
+        }
+
+        // =====================================================
+        // VALIDATE SCANNED LINE
+        // =====================================================
+
+        private void ValidateScannedLine(
+            DetailsTable detail,
+            POOrder order)
+        {
+            if (detail.OrderType != order.OrderType ||
+                detail.OrderNbr != order.OrderNbr)
+            {
+                throw new PXException(
+                    "Scanned PO line does not match the selected purchase order.");
+            }
+
+            if (detail.ReceivedQty == null ||
+                detail.ReceivedQty <= 0m)
+            {
+                throw new PXException(
+                    "Invalid quantity on PO line {0}.",
+                    detail.LineNbr);
+            }
+
+            POLine poLine = PXSelect<
+                POLine,
+                Where<
+                    POLine.orderType,
+                    Equal<Required<POLine.orderType>>,
+                    And<
+                        POLine.orderNbr,
+                        Equal<Required<POLine.orderNbr>>,
+                        And<
+                            POLine.lineNbr,
+                            Equal<Required<POLine.lineNbr>>>>>>
+                .Select(
+                    this,
+                    detail.OrderType,
+                    detail.OrderNbr,
+                    detail.LineNbr);
+
+            if (poLine == null)
+                throw new PXException(
+                    "PO line {0} was not found.",
+                    detail.LineNbr);
+
+            if (poLine.InventoryID != detail.InventoryID)
+                throw new PXException(
+                    "Inventory mismatch on PO line {0}.",
+                    detail.LineNbr);
+
+            if (detail.SiteID == null ||
+                detail.LocationID == null)
+            {
+                throw new PXException(
+                    "Warehouse or location is missing on PO line {0}.",
+                    detail.LineNbr);
+            }
+
+            INLocation location = INLocation.PK.Find(
+                this,
+                detail.LocationID);
+
+            if (location == null ||
+                location.SiteID != detail.SiteID)
+            {
+                throw new PXException(
+                    "Invalid warehouse/location on PO line {0}.",
+                    detail.LineNbr);
+            }
+
+            InventoryItem item = InventoryItem.PK.Find(
+                this,
+                detail.InventoryID);
+
+            if (item == null)
+                throw new PXException(
+                    "Inventory item not found on PO line {0}.",
+                    detail.LineNbr);
+
+            if (RequiresLot(item.LotSerClassID))
+            {
+                if (string.IsNullOrWhiteSpace(detail.LotSerialNbr) || detail.ExpireDate == null)
+                    throw new PXException("Lot/serial number and expiration date are required for item {0}.", item.InventoryCD);
+            }
+            else if (!string.Equals(item.LotSerClassID?.Trim(), "NOTTRACKED", StringComparison.OrdinalIgnoreCase))
+            {
+                INLotSerClass lotClass = PXSelect<INLotSerClass,
+                    Where<INLotSerClass.lotSerClassID, Equal<Required<INLotSerClass.lotSerClassID>>>>
+                    .Select(this, item.LotSerClassID);
+                if (lotClass != null && lotClass.LotSerTrack != INLotSerTrack.NotNumbered)
+                    throw new PXException("Unsupported lot/serial class for item {0}.", item.InventoryCD);
+            }
+        }
+    }
+}]]></CDATA>
+</Graph>

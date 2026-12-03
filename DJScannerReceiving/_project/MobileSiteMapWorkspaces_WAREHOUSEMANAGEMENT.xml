@@ -1,0 +1,63 @@
+﻿<MobileSiteMapWorkspaces>
+    <data-set>
+        <relations format-version="4" relations-version="20160101" main-table="MobileSiteMapWorkspaces">
+            <link from="MobileSiteMapWorkspaceWidgets (WorkspaceName, WorkspaceOwner)" to="MobileSiteMapWorkspaces (Name, Owner)" type="WeakIfEmpty" isEmpty="Owner" />
+            <link from="Dashboard (DashboardID)" to="MobileSiteMapWorkspaceWidgets (DashboardID)" />
+            <link from="DashboardParameter (DashboardID)" to="Dashboard (DashboardID)" />
+            <link from="DashboardParameter (NoteID)" to="DashboardParameterKvExt (RecordID)" type="RowKvExt" />
+            <link from="Widget (DashboardID, WidgetID)" to="MobileSiteMapWorkspaceWidgets (DashboardID, WidgetID)" type="WeakIfEmpty" isEmpty="OwnerName" />
+            <link from="Widget (NoteID)" to="WidgetKvExt (RecordID)" type="RowKvExt" />
+            <link from="SiteMap (ScreenID)" to="Dashboard (ScreenID)" />
+            <link from="MobileSiteMapWorkspaceItems (WorkspaceName, WorkspaceOwner)" to="MobileSiteMapWorkspaces (Name, Owner)" type="WeakIfEmpty" isEmpty="Owner" />
+            <link from="MUIScreen (NodeID)" to="SiteMap (NodeID)" />
+            <link from="MUIWorkspace (WorkspaceID)" to="MUIScreen (WorkspaceID)" type="FromMaster" linkname="workspaceToScreen" split-location="yes" updateable="True" />
+            <link from="MUISubcategory (SubcategoryID)" to="MUIScreen (SubcategoryID)" type="FromMaster" updateable="True" />
+            <link from="MUITile (ScreenID)" to="SiteMap (ScreenID)" />
+            <link from="MUIWorkspace (WorkspaceID)" to="MUITile (WorkspaceID)" type="FromMaster" linkname="workspaceToTile" split-location="yes" updateable="True" />
+            <link from="MUIArea (AreaID)" to="MUIWorkspace (AreaID)" type="FromMaster" updateable="True" />
+            <link from="MUIPinnedScreen (NodeID, WorkspaceID)" to="MUIScreen (NodeID, WorkspaceID)" type="WeakIfEmpty" isEmpty="Username" />
+            <link from="MUIFavoriteWorkspace (WorkspaceID)" to="MUIWorkspace (WorkspaceID)" type="WeakIfEmpty" isEmpty="Username" />
+        </relations>
+        <layout>
+            <table name="MobileSiteMapWorkspaces">
+                <table name="MobileSiteMapWorkspaceWidgets" uplink="(Name, Owner) = (WorkspaceName, WorkspaceOwner)">
+                    <table name="Dashboard" uplink="(DashboardID) = (DashboardID)">
+                        <table name="DashboardParameter" uplink="(DashboardID) = (DashboardID)">
+                            <table name="DashboardParameterKvExt" uplink="(NoteID) = (RecordID)" />
+                        </table>
+                        <table name="SiteMap" uplink="(ScreenID) = (ScreenID)">
+                            <table name="MUIScreen" uplink="(NodeID) = (NodeID)">
+                                <table name="MUIPinnedScreen" uplink="(NodeID, WorkspaceID) = (NodeID, WorkspaceID)" />
+                            </table>
+                            <table name="MUITile" uplink="(ScreenID) = (ScreenID)" />
+                        </table>
+                    </table>
+                    <table name="Widget" uplink="(DashboardID, WidgetID) = (DashboardID, WidgetID)">
+                        <table name="WidgetKvExt" uplink="(NoteID) = (RecordID)" />
+                    </table>
+                </table>
+                <table name="MobileSiteMapWorkspaceItems" uplink="(Name, Owner) = (WorkspaceName, WorkspaceOwner)" />
+            </table>
+            <table name="MUIWorkspace">
+                <table name="MUIFavoriteWorkspace" uplink="(WorkspaceID) = (WorkspaceID)" />
+            </table>
+            <table name="MUISubcategory" />
+            <table name="MUIArea" />
+        </layout>
+        <data>
+            <MobileSiteMapWorkspaces>
+                <row MobileWorkspaceID="55b62b38-a725-4203-ac39-c64916bbc498" Name="WAREHOUSEMANAGEMENT" DisplayName="Warehouse Management" Icon="local_shipping" IsActive="1" Owner="" SortOrder="170" NoteID="54941e18-1b1e-4149-9bc5-116071d502e3">
+                    <MobileSiteMapWorkspaceItems ItemID="TS303031" ItemType="SimpleScreen" IsActive="1" SortOrder="80" Owner="" NoteID="ab371e21-d805-ee11-9eac-74e6e239f7bd" />
+                    <MobileSiteMapWorkspaceItems ItemID="SO302020" ItemType="SimpleScreen" IsActive="1" SortOrder="0" Owner="" NoteID="22acd91b-d6d4-44bc-9aef-87a294c13e9b" />
+                    <MobileSiteMapWorkspaceItems ItemID="PO302020" ItemType="SimpleScreen" IsActive="1" SortOrder="10" Owner="" NoteID="e3fa6f35-9b9d-4d5e-be57-5adc6de6cf4e" />
+                    <MobileSiteMapWorkspaceItems ItemID="IN409020" ItemType="SimpleScreen" IsActive="1" SortOrder="70" Owner="" NoteID="11d7728c-d444-4877-90a3-10ab2854ef9b" />
+                    <MobileSiteMapWorkspaceItems ItemID="IN305020" ItemType="SimpleScreen" IsActive="1" SortOrder="50" Owner="" NoteID="3354ae1a-680a-4051-ba4f-f35af593c010" />
+                    <MobileSiteMapWorkspaceItems ItemID="IN304020" ItemType="SimpleScreen" IsActive="1" SortOrder="40" Owner="" NoteID="6e3ec2eb-d867-4592-93b3-27fd96518a51" />
+                    <MobileSiteMapWorkspaceItems ItemID="IN302020" ItemType="SimpleScreen" IsActive="1" SortOrder="20" Owner="" NoteID="94986fa5-d048-4be1-8dfd-094f58b626e7" />
+                    <MobileSiteMapWorkspaceItems ItemID="IN301020" ItemType="SimpleScreen" IsActive="1" SortOrder="30" Owner="" NoteID="76452942-ddaa-4af7-b5ec-e12845562c94" />
+                    <MobileSiteMapWorkspaceItems ItemID="IN202520" ItemType="SimpleScreen" IsActive="1" SortOrder="60" Owner="" NoteID="afcf82b6-3517-4e8d-a722-b69ac372d1f4" />
+                </row>
+            </MobileSiteMapWorkspaces>
+        </data>
+    </data-set>
+</MobileSiteMapWorkspaces>

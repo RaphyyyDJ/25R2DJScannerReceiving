@@ -1,0 +1,1 @@
+﻿<MobileSiteMap ScreenID="sitemap" Script="&#xD;&#xA;sitemap {&#xD;&#xA;    add item &quot;RE000001&quot; {&#xD;&#xA;        displayName = &quot;PO Barcode Receiving&quot;&#xD;&#xA;    }&#xD;&#xA;}" Type="update" />
